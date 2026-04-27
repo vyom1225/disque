@@ -5,9 +5,9 @@ import "time"
 type JobStatus string
 
 const (
-	Pending JobStatus = "pending"
-	Processing JobStatus = "processing"
-	Completed JobStatus = "completed"
+	Queued JobStatus = "queued"
+	Running JobStatus = "running"
+	Success JobStatus = "success"
 	Failed JobStatus = "failed"
 )
 
@@ -17,5 +17,7 @@ type Job struct {
 	Status JobStatus
 	Retries int
 	MaxRetries int
+	LastError string
 	CreatedAt time.Time
+	UpdatedAt time.Time
 }

@@ -1,108 +1,236 @@
-# Day 2: In-Memory Queue + Worker Pipeline
+# Day 3: Reliability Layer (Job States + Retry Logic)
 
 ## Goal
 
-Enable the system to process jobs asynchronously from end to end.
+Upgrade your system from a simple pipeline to a **reliable task execution system**.
 
-A job submitted via the API should be picked up by a background worker and executed without blocking the client.
+By the end of this phase:
 
----
-
-## Core Features to Build
-
-### 1. Job Submission
-
-* Accept job creation requests via an API endpoint
-* Each request represents a unit of work
-* System should acknowledge receipt immediately without waiting for execution
+* Jobs have clear states
+* Failures are handled
+* Retries are automatic
 
 ---
 
-### 2. Job Queue (In-Memory)
+## 1. Problem Statement
 
-* Maintain a temporary queue to store incoming jobs
-* Queue acts as a buffer between request handling and execution
-* Jobs should be stored in the order they arrive (FIFO behavior preferred)
-* No persistence required, data loss on restart is acceptable
+Right now:
 
----
+* Jobs are executed once
+* If a job fails → it is lost
 
-### 3. Asynchronous Job Processing
+This is unacceptable in real systems.
 
-* Jobs should be processed in the background
-* API should not block while jobs are being executed
-* Processing should begin automatically once jobs enter the queue
+We need:
 
----
-
-### 4. Worker System
-
-* Introduce background workers responsible for executing jobs
-* Workers continuously listen for new jobs
-* Each job should be picked by exactly one worker
+* **State tracking**
+* **Retry mechanism**
 
 ---
 
-### 5. Parallel Execution (Worker Pool)
+## 2. Job Lifecycle (State Machine)
 
-* Support multiple workers running simultaneously
-* Allow multiple jobs to be processed at the same time
-* System should distribute jobs across available workers
+Define explicit states:
 
----
+```
+CREATED → QUEUED → RUNNING → SUCCESS
+                          ↘ FAILED → RETRY → QUEUED
+```
 
-### 6. Job Execution
+### Required States
 
-* Define a basic execution flow for jobs
-* Execution can be simulated (e.g., delay or simple operation)
-* Each job should go through:
-
-  * Start
-  * Execution
-  * Completion
+* `QUEUED` → waiting in queue
+* `RUNNING` → picked by worker
+* `SUCCESS` → completed
+* `FAILED` → execution failed
 
 ---
 
-### 7. Logging & Observability
+## 3. Update Job Model
 
-* Log key events:
+Extend your struct:
 
-  * Job received
-  * Job picked by worker
-  * Job execution started
-  * Job completed
-* Logs should reflect parallel execution clearly
+```go
+type Job struct {
+    ID         string
+    Payload    string
+    Status     string
+    Retries    int
+    MaxRetries int
+    CreatedAt  time.Time
+}
+```
 
----
+Optional (good to add):
 
-## Expected System Behavior
-
-* System should handle multiple incoming job requests smoothly
-* Jobs should not block each other
-* Workers should process jobs concurrently
-* Logs should show interleaved execution across workers
-
----
-
-## Out of Scope (Day 2)
-
-* Persistent storage (database, Redis, etc.)
-* Job retries or failure handling
-* Job status tracking (pending, failed, completed states)
-* Rate limiting or prioritization
-* Distributed workers
+```go
+LastError string
+UpdatedAt time.Time
+```
 
 ---
 
-## Completion Criteria
+## 4. Execution Flow (Updated)
 
-* Jobs can be submitted successfully
-* Jobs are queued and processed automatically
-* Multiple jobs execute in parallel
-* System demonstrates clear separation between request handling and execution
+### Worker flow:
+
+```
+1. Pull job from queue
+2. Mark as RUNNING
+3. Execute job
+4. If success → mark SUCCESS
+5. If failure → handle retry
+```
 
 ---
 
-## Summary
+## 5. Retry Logic
 
-This stage establishes a basic asynchronous processing pipeline using an in-memory queue and concurrent workers. The focus is on enabling parallel job execution and building a clean separation between ingestion and processing.
+### Core rule
+
+```
+if Retries < MaxRetries:
+    Retries++
+    push back to queue
+else:
+    mark FAILED
+```
+
+### Example
+
+```go
+if err != nil {
+    if job.Retries < job.MaxRetries {
+        job.Retries++
+        job.Status = "QUEUED"
+        jobQueue <- job
+    } else {
+        job.Status = "FAILED"
+    }
+}
+```
+
+---
+
+## 6. Simulating Failures
+
+You must simulate failures to test your system.
+
+Example:
+
+```go
+if rand.Intn(2) == 0 {
+    return errors.New("random failure")
+}
+```
+
+---
+
+## 7. API Enhancements
+
+### Add endpoint
+
+```
+GET /jobs/{id}
+```
+
+Returns:
+
+* Status
+* Retry count
+
+---
+
+## 8. In-Memory Storage (Temporary)
+
+You need a way to track jobs:
+
+```go
+var jobStore = map[string]*Job{}
+```
+
+* Store jobs when created
+* Update status during execution
+
+---
+
+## 9. Key Edge Cases
+
+### 1. Infinite retry loop
+
+* Prevent using `MaxRetries`
+
+### 2. Duplicate execution
+
+* Possible in future (acceptable for now)
+
+### 3. Job mutation
+
+* Always update shared state carefully (use mutex if needed)
+
+---
+
+## 10. Concurrency Concern
+
+Since multiple workers update jobs:
+
+Use:
+
+```go
+sync.Mutex
+```
+
+To protect:
+
+* jobStore
+* job updates
+
+---
+
+## 11. What You Should Observe
+
+When testing:
+
+* Some jobs fail
+* Failed jobs retry automatically
+* Eventually:
+
+  * succeed OR
+  * permanently fail after max retries
+
+Example logs:
+
+```
+Job A failed → retry 1
+Job A failed → retry 2
+Job A succeeded
+```
+
+---
+
+## 12. Completion Checklist
+
+You are done if:
+
+* Jobs have states
+* Workers update job status
+* Failures trigger retries
+* Max retry limit works
+* You can query job status
+
+---
+
+## 13. What This Unlocks
+
+You now have:
+
+* A **fault-tolerant execution model**
+* A foundation for:
+
+  * distributed systems
+  * persistent queues
+  * real-world job processing
+
+---
+
+## Next Step
